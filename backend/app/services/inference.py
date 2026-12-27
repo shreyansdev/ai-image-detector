@@ -13,8 +13,10 @@ from torchvision import models, transforms
 
 try:
     from ml.custom_model import ForensicNet
+    from ml.preprocessing import preprocess_image_bytes as _shared_preprocess_image_bytes
 except ImportError:
     from backend.ml.custom_model import ForensicNet
+    from backend.ml.preprocessing import preprocess_image_bytes as _shared_preprocess_image_bytes
 
 # Configure logger for inference service
 logger = logging.getLogger("inference_service")
@@ -39,13 +41,7 @@ _model_params: Dict[str, Optional[int]] = {
 }
 _device: Optional[torch.device] = None
 
-# Validation transformation pipeline
-_transform = transforms.Compose([
-    transforms.Resize(256),
-    transforms.CenterCrop(224),
-    transforms.ToTensor(),
-    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-])
+# Per-model evaluation transforms are defined in ml/preprocessing.py
 
 LABEL_MAPPING = {
     0: "AI Generated",
@@ -93,22 +89,19 @@ def find_model_weights_path(model_id: str = "efficientnet") -> Optional[str]:
     weights_dir = os.getenv("MODEL_WEIGHTS_DIR")
 
     if model_id == "forensicnet":
+        # Serve _v2data strictly by default; use FORENSICNET_WEIGHTS_PATH env var for rollback
         candidates = [
-            os.path.join(backend_dir, "ml", "model_weights", "best_forensicnet.pth"),
-            os.path.join(backend_dir, "ml", "model_weights", "forensicnet.pth"),
+            os.path.join(backend_dir, "ml", "model_weights", "best_forensicnet_v2data.pth"),
         ]
         if weights_dir:
-            candidates.insert(0, os.path.join(weights_dir, "best_forensicnet.pth"))
-            candidates.insert(1, os.path.join(weights_dir, "forensicnet.pth"))
+            candidates.insert(0, os.path.join(weights_dir, "best_forensicnet_v2data.pth"))
     else:  # efficientnet
+        # Serve _v2data strictly by default; use MODEL_WEIGHTS_PATH/EFFICIENTNET_WEIGHTS_PATH for rollback
         candidates = [
-            os.path.join(backend_dir, "ml", "model_weights", "best_efficientnet_b0.pth"),
-            os.path.join(backend_dir, "ml", "model_weights", "best_model.pth"),
-            os.path.join(backend_dir, "ml", "model_weights", "resnet50_finetuned.pth"),
+            os.path.join(backend_dir, "ml", "model_weights", "best_efficientnet_b0_v2data.pth"),
         ]
         if weights_dir:
-            candidates.insert(0, os.path.join(weights_dir, "best_efficientnet_b0.pth"))
-            candidates.insert(1, os.path.join(weights_dir, "best_model.pth"))
+            candidates.insert(0, os.path.join(weights_dir, "best_efficientnet_b0_v2data.pth"))
 
     for cand in candidates:
         if os.path.exists(cand) and os.path.isfile(cand):
@@ -159,11 +152,14 @@ def initialize_models() -> Dict[str, bool]:
             eff_path = find_model_weights_path("efficientnet")
             model_eff = build_model_architecture("efficientnet")
             if eff_path and os.path.exists(eff_path):
-                state_dict = torch.load(eff_path, map_location=device)
+                state_dict = torch.load(eff_path, map_location=device, weights_only=True)
                 model_eff.load_state_dict(state_dict)
                 logger.info(f"Loaded EfficientNet-B0 weights from '{eff_path}'")
             else:
-                logger.warning("No EfficientNet-B0 weights found. Running with uninitialized weights.")
+                logger.error("No EfficientNet-B0 weights found. Marking model unavailable.")
+                _models["efficientnet"] = None
+                _model_statuses["efficientnet"] = False
+                raise FileNotFoundError("EfficientNet-B0 weights file not found.")
 
             model_eff.to(device)
             model_eff.eval()
@@ -194,11 +190,14 @@ def initialize_models() -> Dict[str, bool]:
             fn_path = find_model_weights_path("forensicnet")
             model_fn = build_model_architecture("forensicnet")
             if fn_path and os.path.exists(fn_path):
-                state_dict = torch.load(fn_path, map_location=device)
+                state_dict = torch.load(fn_path, map_location=device, weights_only=True)
                 model_fn.load_state_dict(state_dict)
                 logger.info(f"Loaded ForensicNet weights from '{fn_path}'")
             else:
-                logger.warning("No ForensicNet weights found. Running with uninitialized weights.")
+                logger.error("No ForensicNet weights found. Marking model unavailable.")
+                _models["forensicnet"] = None
+                _model_statuses["forensicnet"] = False
+                raise FileNotFoundError("ForensicNet weights file not found.")
 
             model_fn.to(device)
             model_fn.eval()
@@ -285,18 +284,13 @@ def get_model_param_count(model_id: str) -> int:
     return cnt
 
 
-def preprocess_image_bytes(image_bytes: bytes) -> torch.Tensor:
-    """Helper to decode and transform image bytes into a batch tensor."""
-    if not image_bytes:
-        raise ValueError("Invalid or corrupted image data.")
-
+def preprocess_image_bytes(image_bytes: bytes, model_id: str = "efficientnet") -> torch.Tensor:
+    """Helper to decode and transform image bytes into a batch tensor using shared per-model preprocessing."""
     try:
-        image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-        tensor = _transform(image).unsqueeze(0)
-        return tensor
-    except (UnidentifiedImageError, OSError, ValueError, Exception) as e:
+        return _shared_preprocess_image_bytes(image_bytes, model_id=model_id)
+    except ValueError as e:
         logger.error(f"Image decoding/transformation error: {e}")
-        raise ValueError("Invalid or corrupted image data.")
+        raise
 
 
 def run_forward_pass(model: nn.Module, tensor: torch.Tensor, device: torch.device) -> tuple[torch.Tensor, float]:
@@ -335,7 +329,7 @@ def predict(image_bytes: bytes, model_id: str = "efficientnet") -> Dict[str, Any
             raise RuntimeError(f"Model '{normalized_id}' is not loaded or unavailable.")
 
     device = get_device()
-    tensor = preprocess_image_bytes(image_bytes)
+    tensor = preprocess_image_bytes(image_bytes, model_id=normalized_id)
     logits, inference_time_ms = run_forward_pass(model, tensor, device)
 
     probs = F.softmax(logits, dim=1)[0]
@@ -424,20 +418,14 @@ def get_models_info() -> List[Dict[str, Any]]:
         {
             "id": "efficientnet",
             "display_name": "EfficientNet-B0",
-            "description": "Transfer-learned CNN, highest accuracy",
-            "eval_file": os.path.join(ml_dir, "evaluation_results.json"),
-            "fallback_acc": 0.9782,
-            "fallback_auc": 0.9979,
-            "fallback_gpu_ms": 3.78,
+            "description": "Transfer-learned CNN (_v2data), default model — metrics from leak-free fair test set",
+            "eval_file": os.path.join(ml_dir, "evaluation_results_v2data.json"),
         },
         {
             "id": "forensicnet",
             "display_name": "ForensicNet",
-            "description": "Custom tri-stream forensic architecture (noise + frequency + spatial analysis), faster GPU inference",
-            "eval_file": os.path.join(ml_dir, "evaluation_results_forensicnet.json"),
-            "fallback_acc": 0.9483,
-            "fallback_auc": 0.9903,
-            "fallback_gpu_ms": 1.78,
+            "description": "Custom tri-stream forensic CNN (_v2data: Bayar noise + 2D FFT + RGB) — metrics from leak-free fair test set",
+            "eval_file": os.path.join(ml_dir, "evaluation_results_forensicnet_v2data.json"),
         }
     ]
 
@@ -451,12 +439,14 @@ def get_models_info() -> List[Dict[str, Any]]:
                     eval_data = json.load(f)
             except Exception as e:
                 logger.error(f"Failed to read evaluation results from '{eval_path}': {e}")
+        else:
+            logger.warning(f"Evaluation results JSON not found at '{eval_path}'. Returning null metrics.")
 
-        test_acc = eval_data.get("overall_accuracy", cfg["fallback_acc"])
-        auc_roc = eval_data.get("auc_roc_score", cfg["fallback_auc"])
+        test_acc = eval_data.get("overall_accuracy")
+        auc_roc = eval_data.get("auc_roc_score")
 
-        speed_data = eval_data.get("inference_speed_ms", {})
-        gpu_ms = speed_data.get("gpu_per_image", cfg["fallback_gpu_ms"])
+        speed_data = eval_data.get("inference_speed_ms", {}) if isinstance(eval_data.get("inference_speed_ms"), dict) else {}
+        gpu_ms = speed_data.get("gpu_per_image")
 
         # Compute parameter count live from model instance / architecture
         raw_params = get_model_param_count(cfg["id"])

@@ -1,21 +1,38 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
+import { getModels, type ModelInfo } from '../services/api';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
+  const [models, setModels] = useState<ModelInfo[]>([]);
 
-  // Metrics extracted from backend/ml evaluation logs for both models
+  useEffect(() => {
+    let active = true;
+    getModels().then((data) => {
+      if (active) setModels(data);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const eff = models.find((m) => m.id === 'efficientnet');
+  const fn = models.find((m) => m.id === 'forensicnet');
+  const fmtAcc = (m?: ModelInfo) => (m && m.test_accuracy !== null ? `${(m.test_accuracy * 100).toFixed(2)}%` : '—');
+  const fmtAuc = (m?: ModelInfo) => (m && m.auc_roc !== null ? m.auc_roc.toFixed(4) : '—');
+  const gpuRange = (() => {
+    const times = [eff?.avg_inference_ms_gpu, fn?.avg_inference_ms_gpu].filter((v): v is number => typeof v === 'number');
+    if (times.length === 0) return '—';
+    const lo = Math.min(...times).toFixed(2);
+    const hi = Math.max(...times).toFixed(2);
+    return lo === hi ? `${lo}ms` : `${lo}ms - ${hi}ms`;
+  })();
+
   const metrics = {
-    effAccuracy: "97.82%",
-    effAucRoc: "0.9979",
-    effLatency: "3.78ms",
-    effParams: "4.66M",
-
-    fnAccuracy: "94.83%",
-    fnAucRoc: "0.9903",
-    fnLatency: "1.78ms",
-    fnParams: "1.05M"
+    effAccuracy: fmtAcc(eff),
+    effAucRoc: fmtAuc(eff),
+    fnAccuracy: fmtAcc(fn),
+    fnAucRoc: fmtAuc(fn),
+    gpuRange,
   };
 
   const jsonLd = {
@@ -133,9 +150,9 @@ export const HomePage: React.FC = () => {
         </div>
 
         <div className="panel-3d" style={{ padding: '15px', background: 'var(--panel-bg-dense)', border: 'var(--border-width-thin) var(--border-style) var(--border-cyan-dim)', borderRadius: 'var(--border-radius-hologram)' }}>
-          <div className="panel-header" style={{ fontSize: '0.7rem', borderBottom: '1px solid var(--secondary-cyan)', paddingBottom: '3px', margin: 0 }}>GPU_INFERENCE_SPEED</div>
+          <div className="panel-header" style={{ fontSize: '0.7rem', borderBottom: '1px solid var(--secondary-cyan)', paddingBottom: '3px', margin: 0 }}>GPU_SPEED (RTX_3050)</div>
           <div style={{ color: 'var(--primary-cyan)', fontSize: '1.25rem', fontWeight: 'bold', fontFamily: 'var(--display-font)', textShadow: '0 0 5px var(--primary-cyan)', marginTop: '8px' }}>
-            1.78ms - 3.78ms
+            {metrics.gpuRange}
           </div>
         </div>
       </div>

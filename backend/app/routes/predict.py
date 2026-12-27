@@ -46,10 +46,10 @@ class ModelInfoResponse(BaseModel):
     id: str = Field(..., description="Unique model identifier")
     display_name: str = Field(..., description="Human-readable model name")
     description: str = Field(..., description="Brief description of architecture and capabilities")
-    test_accuracy: float = Field(..., description="Test set accuracy (0.0 to 1.0)")
-    auc_roc: float = Field(..., description="Area Under ROC Curve (0.0 to 1.0)")
+    test_accuracy: Optional[float] = Field(None, description="Leak-free fair test set accuracy (0.0 to 1.0)")
+    auc_roc: Optional[float] = Field(None, description="Leak-free fair test Area Under ROC Curve (0.0 to 1.0)")
     params: str = Field(..., description="Formatted total parameter count")
-    avg_inference_ms_gpu: float = Field(..., description="Average GPU inference latency per image in ms")
+    avg_inference_ms_gpu: Optional[float] = Field(None, description="Average GPU inference latency per image in ms")
     available: bool = Field(..., description="Whether model is loaded and ready for inference")
 
 
@@ -276,7 +276,7 @@ async def predict_batch(
             validate_file_binary_integrity(contents)
 
             try:
-                tensor = preprocess_image_bytes(contents)
+                tensor = preprocess_image_bytes(contents, model_id=selected_model)
             except ValueError as ve:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

@@ -21,6 +21,8 @@ backend/ml/data/
 backend/ml/model_weights/*.pth
 !backend/ml/model_weights/best_efficientnet_b0.pth
 !backend/ml/model_weights/best_forensicnet.pth
+!backend/ml/model_weights/best_efficientnet_b0_v2data.pth
+!backend/ml/model_weights/best_forensicnet_v2data.pth
 !backend/ml/model_weights/.gitkeep
 
 # Excluded Documentation & Internal Notes

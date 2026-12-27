@@ -202,9 +202,18 @@ def train_model(args, device=None):
     train_loader, val_loader, test_loader, class_to_idx = get_dataloaders(
         data_dir=args.data_path,
         batch_size=args.batch_size,
-        num_workers=args.num_workers
+        num_workers=args.num_workers,
+        manifest_path=getattr(args, "manifest_path", None),
+        use_robust_aug=getattr(args, "robust_aug", False),
+        balanced_sampling=getattr(args, "balanced_sampling", False),
+        dedup_train=getattr(args, "dedup_train", False),
+        epoch_samples=getattr(args, "epoch_samples", None),
+        max_train_samples=getattr(args, "max_train_samples", None),
+        max_val_samples=getattr(args, "max_val_samples", None),
     )
     print(f"Class Mapping: {class_to_idx}")
+    if getattr(args, "robust_aug", False):
+        print("Training Augmentations: ROBUST (JPEG 30-100 p=0.5, blur 0-3 p=0.5, downscale/upscale p=0.3, mild color/sharpen/denoise) | Val/Test: CLEAN")
 
     total_imgs = len(train_loader.dataset) + len(val_loader.dataset) + len(test_loader.dataset)
     check_ram_cache_feasibility(total_imgs)
@@ -248,9 +257,21 @@ def train_model(args, device=None):
 
     output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model_weights")
     os.makedirs(output_dir, exist_ok=True)
-    best_model_path = os.path.join(output_dir, "best_efficientnet_b0.pth")
-    checkpoint_path = os.path.join(output_dir, "checkpoint_last.pth")
-    log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "training_log.json")
+    suffix = getattr(args, "output_suffix", "") or ""
+    if suffix and not suffix.startswith("_"):
+        suffix = f"_{suffix}"
+    best_model_path = os.path.join(output_dir, f"best_efficientnet_b0{suffix}.pth")
+    checkpoint_path = os.path.join(output_dir, f"checkpoint_last{suffix}.pth")
+    log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"training_log{suffix}.json")
+
+    if suffix:
+        legacy_best = os.path.join(output_dir, "best_efficientnet_b0.pth")
+        legacy_ckpt = os.path.join(output_dir, "checkpoint_last.pth")
+        assert best_model_path != legacy_best and checkpoint_path != legacy_ckpt, "Refusing to overwrite legacy weights/checkpoint!"
+
+    print(f"Output Weights Path : {best_model_path}")
+    print(f"Output Checkpoint   : {checkpoint_path}")
+    print(f"Output Log Path     : {log_path}")
 
     if getattr(args, 'fresh_start', False) and os.path.exists(checkpoint_path):
         try:
@@ -269,7 +290,7 @@ def train_model(args, device=None):
 
     if os.path.exists(checkpoint_path):
         try:
-            checkpoint = torch.load(checkpoint_path, map_location=device)
+            checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
             completed_epoch = checkpoint['epoch']
             print(f"Found existing checkpoint. Resuming from epoch {completed_epoch}.")
             
@@ -471,6 +492,16 @@ def train_model(args, device=None):
                 print(f"\n[INFO] Early stopping triggered! Validation loss did not improve for 5 consecutive epochs.")
                 break
 
+            stop_after = getattr(args, "stop_after_epoch", None)
+            if stop_after is not None and epoch >= stop_after and epoch < args.epochs:
+                print(f"\n[INFO] --stop_after_epoch {stop_after} reached. Checkpoint saved to '{checkpoint_path}'. Exiting cleanly for resume test.")
+                return {
+                    "stopped_early_for_resume": True,
+                    "completed_epoch": epoch,
+                    "checkpoint_path": checkpoint_path,
+                    "best_val_acc": best_val_acc,
+                }
+
     except KeyboardInterrupt:
         if device.type == "cuda":
             gpu_monitor.stop()
@@ -527,6 +558,16 @@ if __name__ == "__main__":
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--data_path", type=str, default="data", help="Path to dataset root folder.")
+    parser.add_argument("--manifest_path", type=str, default=None, help="Path to split manifest CSV (defaults to split_manifest_v1.csv if present; pass '' to disable).")
+    parser.add_argument("--output_suffix", type=str, default="", help="Suffix for weights/checkpoint/log filenames (e.g. _v2data) so existing artifacts are never overwritten.")
+    parser.add_argument("--robust_aug", action="store_true", help="Enable Phase 3 Step B training-only robustness augmentations.")
+    parser.add_argument("--balanced_sampling", action="store_true", help="Sample ~50% datasetA / ~50% datasetB, balanced by class.")
+    parser.add_argument("--dedup_train", action="store_true", help="Keep only one copy of each exact SHA-256 duplicate in training.")
+    parser.add_argument("--epoch_samples", type=int, default=None, help="Samples per epoch when using --balanced_sampling.")
+    parser.add_argument("--max_train_samples", type=int, default=None, help="Cap balanced train subset size (for smoke tests).")
+    parser.add_argument("--max_val_samples", type=int, default=None, help="Cap balanced val subset size (for smoke tests).")
+    parser.add_argument("--stop_after_epoch", type=int, default=None, help="Save checkpoint and exit cleanly after this epoch (for pause/resume testing).")
+    parser.add_argument("--smoke_test", action="store_true", help="Restrict run to 3 epochs and 5,000 train / 1,000 val images.")
     parser.add_argument("--epochs", type=int, default=20, help="Maximum number of training epochs.")
     parser.add_argument("--batch_size", type=int, default=32, help="Batch size for DataLoaders.")
     parser.add_argument("--lr", type=float, default=0.0005, help="Initial learning rate.")
@@ -543,5 +584,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     args.amp = args.amp.lower() in ('true', '1', 'yes')
     args.tf32 = args.tf32.lower() in ('true', '1', 'yes')
+    if args.smoke_test:
+        args.epochs = 3
+        if args.max_train_samples is None:
+            args.max_train_samples = 5000
+        if args.max_val_samples is None:
+            args.max_val_samples = 1000
     train_model(args)
 

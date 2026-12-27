@@ -1,7 +1,24 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
+import { getModels, type ModelInfo } from '../services/api';
 
 export const HowItWorksPage: React.FC = () => {
+  const [models, setModels] = useState<ModelInfo[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    getModels().then((data) => {
+      if (active) setModels(data);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const eff = models.find((m) => m.id === 'efficientnet');
+  const fn = models.find((m) => m.id === 'forensicnet');
+  const fmtAcc = (m?: ModelInfo) => (m && m.test_accuracy !== null ? `${(m.test_accuracy * 100).toFixed(2)}%` : '—');
+  const fmtAuc = (m?: ModelInfo) => (m && m.auc_roc !== null ? m.auc_roc.toFixed(4) : '—');
+  const fmtGpu = (m?: ModelInfo) => (m && m.avg_inference_ms_gpu !== null ? `~${m.avg_inference_ms_gpu.toFixed(2)} ms` : '—');
+  const fmtParams = (m?: ModelInfo) => (m && m.params ? m.params : '—');
   return (
     <div style={{ padding: '20px 0', flexGrow: 1, display: 'flex', flexDirection: 'column', gap: '30px' }}>
       <Helmet>
@@ -59,22 +76,22 @@ export const HowItWorksPage: React.FC = () => {
           <div className="panel-3d" style={{ padding: '20px', background: 'rgba(0,0,0,0.4)', border: 'var(--border-width-thin) var(--border-style) var(--border-cyan-dim)', borderRadius: 'var(--border-radius-hologram)' }}>
             <div className="panel-header" style={{ fontSize: '0.9rem', color: 'var(--primary-cyan)', marginBottom: '8px' }}>EFFICIENTNET-B0 // PRIMARY</div>
             <p style={{ fontSize: '0.8rem', lineHeight: '1.5', opacity: 0.85, fontFamily: 'var(--terminal-font)', marginBottom: '15px' }}>
-              Transfer-learned CNN backbone (4.66M parameters). Deep feature extractor trained across ~238,000 images with backbone unfreezing at epoch 8 for max accuracy.
+              Transfer-learned CNN backbone ({fmtParams(eff)} parameters). Retrained on the deduplicated, augmentation-hardened v2 dataset split (default model).
             </p>
-            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>ACCURACY</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>97.82%</span></div>
-            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>AUC_ROC</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>0.9979</span></div>
-            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>GPU_LATENCY</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>~3.78 ms</span></div>
+            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>ACCURACY</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>{fmtAcc(eff)}</span></div>
+            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>AUC_ROC</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>{fmtAuc(eff)}</span></div>
+            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>GPU_LATENCY (RTX 3050)</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>{fmtGpu(eff)}</span></div>
           </div>
 
           {/* ForensicNet Card */}
           <div className="panel-3d" style={{ padding: '20px', background: 'rgba(0,0,0,0.4)', border: 'var(--border-width-thin) var(--border-style) var(--border-cyan-dim)', borderRadius: 'var(--border-radius-hologram)' }}>
             <div className="panel-header" style={{ fontSize: '0.9rem', color: 'var(--primary-cyan)', marginBottom: '8px' }}>FORENSICNET // FAST INFERENCE</div>
             <p style={{ fontSize: '0.8rem', lineHeight: '1.5', opacity: 0.85, fontFamily: 'var(--terminal-font)', marginBottom: '15px' }}>
-              Custom tri-stream architecture (1.05M parameters) combining spatial pixel analysis, noise residual extraction (SRM filters), and frequency domain (DCT) decomposition.
+              Custom tri-stream architecture ({fmtParams(fn)} parameters) combining Bayar constrained noise residuals, 2D FFT frequency spectrum, and spatial RGB features.
             </p>
-            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>ACCURACY</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>94.83%</span></div>
-            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>AUC_ROC</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>0.9903</span></div>
-            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>GPU_LATENCY</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>~1.78 ms</span></div>
+            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>ACCURACY</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>{fmtAcc(fn)}</span></div>
+            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>AUC_ROC</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>{fmtAuc(fn)}</span></div>
+            <div className="stat-row" style={{ fontSize: '0.75rem', fontFamily: 'var(--terminal-font)' }}><span>GPU_LATENCY (RTX 3050)</span><span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>{fmtGpu(fn)}</span></div>
           </div>
         </div>
       </section>
@@ -115,7 +132,7 @@ export const HowItWorksPage: React.FC = () => {
               03_PREPROCESSING
             </div>
             <p style={{ fontSize: '0.8rem', lineHeight: '1.5', opacity: 0.85, paddingLeft: '15px', borderLeft: '2px solid var(--secondary-cyan)', fontFamily: 'var(--terminal-font)' }}>
-              The input image is resized to 256x256, center-cropped to 224x224 pixels, and normalized using mean/std statistics before entering the neural pathways.
+              Images are resized per model (256px for EfficientNet-B0, 240px for ForensicNet), center-cropped to 224x224 pixels, and normalized with ImageNet mean/std statistics before entering the neural pathways.
             </p>
           </div>
 

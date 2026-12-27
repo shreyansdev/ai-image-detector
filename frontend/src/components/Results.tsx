@@ -74,6 +74,22 @@ export const ResultsView: React.FC<ResultsProps> = ({ results, preview, onReset 
             </>
           )}
 
+          <div
+            style={{
+              marginTop: '20px',
+              padding: '10px 14px',
+              border: '1px solid var(--border-cyan-dim)',
+              borderRadius: 'var(--border-radius-banner)',
+              background: 'rgba(255, 255, 255, 0.03)',
+              fontSize: '0.78rem',
+              lineHeight: '1.45',
+              color: 'var(--text-grey)',
+              fontFamily: 'var(--terminal-font)',
+            }}
+          >
+            Note: Results are estimates and can be wrong, especially on edited or unfamiliar images.
+          </div>
+
           <button 
             onClick={onReset} 
             style={{ 
@@ -185,6 +201,22 @@ export const BatchResultsView: React.FC<BatchResultsProps> = ({ results, preview
           })}
         </tbody>
       </table>
+
+      <div
+        style={{
+          marginTop: '20px',
+          padding: '10px 14px',
+          border: '1px solid var(--border-cyan-dim)',
+          borderRadius: 'var(--border-radius-banner)',
+          background: 'rgba(255, 255, 255, 0.03)',
+          fontSize: '0.78rem',
+          lineHeight: '1.45',
+          color: 'var(--text-grey)',
+          fontFamily: 'var(--terminal-font)',
+        }}
+      >
+        Note: Results are estimates and can be wrong, especially on edited or unfamiliar images.
+      </div>
 
       <button 
         onClick={onReset} 

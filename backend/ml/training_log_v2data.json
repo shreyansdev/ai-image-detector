@@ -1,0 +1,232 @@
+[
+    {
+        "epoch": 1,
+        "train_loss": 0.521,
+        "train_acc": 0.7365,
+        "val_loss": 0.4398,
+        "val_acc": 0.7937,
+        "lr": 0.0005,
+        "gpu_compute_util_pct": 14.0,
+        "sys_ram_util_pct": 42.5
+    },
+    {
+        "epoch": 2,
+        "train_loss": 0.4783,
+        "train_acc": 0.7668,
+        "val_loss": 0.3972,
+        "val_acc": 0.8196,
+        "lr": 0.0005,
+        "gpu_compute_util_pct": 10.8,
+        "sys_ram_util_pct": 43.3
+    },
+    {
+        "epoch": 3,
+        "train_loss": 0.4702,
+        "train_acc": 0.7709,
+        "val_loss": 0.4036,
+        "val_acc": 0.8149,
+        "lr": 0.0005,
+        "gpu_compute_util_pct": 12.8,
+        "sys_ram_util_pct": 41.4
+    },
+    {
+        "epoch": 4,
+        "train_loss": 0.4621,
+        "train_acc": 0.7765,
+        "val_loss": 0.3888,
+        "val_acc": 0.8203,
+        "lr": 0.0005,
+        "gpu_compute_util_pct": 15.7,
+        "sys_ram_util_pct": 42.4
+    },
+    {
+        "epoch": 5,
+        "train_loss": 0.316,
+        "train_acc": 0.8613,
+        "val_loss": 0.1828,
+        "val_acc": 0.9283,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 41.3,
+        "sys_ram_util_pct": 43.3
+    },
+    {
+        "epoch": 6,
+        "train_loss": 0.2302,
+        "train_acc": 0.905,
+        "val_loss": 0.1559,
+        "val_acc": 0.9367,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 39.8,
+        "sys_ram_util_pct": 44.2
+    },
+    {
+        "epoch": 7,
+        "train_loss": 0.1968,
+        "train_acc": 0.9203,
+        "val_loss": 0.1457,
+        "val_acc": 0.9429,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 35.2,
+        "sys_ram_util_pct": 43.5
+    },
+    {
+        "epoch": 8,
+        "train_loss": 0.1754,
+        "train_acc": 0.9296,
+        "val_loss": 0.1297,
+        "val_acc": 0.9497,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 34.8,
+        "sys_ram_util_pct": 43.8
+    },
+    {
+        "epoch": 9,
+        "train_loss": 0.1531,
+        "train_acc": 0.9385,
+        "val_loss": 0.1292,
+        "val_acc": 0.9494,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 40.0,
+        "sys_ram_util_pct": 41.2
+    },
+    {
+        "epoch": 10,
+        "train_loss": 0.1412,
+        "train_acc": 0.9442,
+        "val_loss": 0.1325,
+        "val_acc": 0.9504,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 37.9,
+        "sys_ram_util_pct": 44.2
+    },
+    {
+        "epoch": 11,
+        "train_loss": 0.1301,
+        "train_acc": 0.949,
+        "val_loss": 0.123,
+        "val_acc": 0.9539,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 36.6,
+        "sys_ram_util_pct": 44.5
+    },
+    {
+        "epoch": 12,
+        "train_loss": 0.1212,
+        "train_acc": 0.9532,
+        "val_loss": 0.1246,
+        "val_acc": 0.9556,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 34.5,
+        "sys_ram_util_pct": 43.0
+    },
+    {
+        "epoch": 13,
+        "train_loss": 0.1141,
+        "train_acc": 0.9558,
+        "val_loss": 0.1246,
+        "val_acc": 0.9575,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 29.8,
+        "sys_ram_util_pct": 45.5
+    },
+    {
+        "epoch": 14,
+        "train_loss": 0.1061,
+        "train_acc": 0.9585,
+        "val_loss": 0.1308,
+        "val_acc": 0.9554,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 33.0,
+        "sys_ram_util_pct": 46.1
+    },
+    {
+        "epoch": 15,
+        "train_loss": 0.1021,
+        "train_acc": 0.9605,
+        "val_loss": 0.141,
+        "val_acc": 0.9532,
+        "lr": 5e-05,
+        "gpu_compute_util_pct": 37.2,
+        "sys_ram_util_pct": 46.6
+    },
+    {
+        "epoch": 16,
+        "train_loss": 0.0876,
+        "train_acc": 0.9665,
+        "val_loss": 0.1334,
+        "val_acc": 0.955,
+        "lr": 2.5e-05,
+        "gpu_compute_util_pct": 40.7,
+        "sys_ram_util_pct": 46.9
+    },
+    {
+        "epoch": 17,
+        "train_loss": 0.0806,
+        "train_acc": 0.9688,
+        "val_loss": 0.1365,
+        "val_acc": 0.9539,
+        "lr": 2.5e-05,
+        "gpu_compute_util_pct": 35.0,
+        "sys_ram_util_pct": 47.3
+    },
+    {
+        "epoch": 18,
+        "train_loss": 0.0797,
+        "train_acc": 0.9697,
+        "val_loss": 0.1248,
+        "val_acc": 0.9615,
+        "lr": 2.5e-05,
+        "gpu_compute_util_pct": 41.9,
+        "sys_ram_util_pct": 47.3
+    },
+    {
+        "epoch": 19,
+        "train_loss": 0.0742,
+        "train_acc": 0.9716,
+        "val_loss": 0.1266,
+        "val_acc": 0.9582,
+        "lr": 2.5e-05,
+        "gpu_compute_util_pct": 39.6,
+        "sys_ram_util_pct": 46.6
+    },
+    {
+        "epoch": 20,
+        "train_loss": 0.0681,
+        "train_acc": 0.9746,
+        "val_loss": 0.1262,
+        "val_acc": 0.9586,
+        "lr": 1.25e-05,
+        "gpu_compute_util_pct": 37.9,
+        "sys_ram_util_pct": 47.3
+    },
+    {
+        "epoch": 21,
+        "train_loss": 0.0674,
+        "train_acc": 0.9751,
+        "val_loss": 0.1259,
+        "val_acc": 0.9585,
+        "lr": 1.25e-05,
+        "gpu_compute_util_pct": 42.4,
+        "sys_ram_util_pct": 46.5
+    },
+    {
+        "epoch": 22,
+        "train_loss": 0.0637,
+        "train_acc": 0.9756,
+        "val_loss": 0.1293,
+        "val_acc": 0.9592,
+        "lr": 1.25e-05,
+        "gpu_compute_util_pct": 35.2,
+        "sys_ram_util_pct": 46.2
+    },
+    {
+        "epoch": 23,
+        "train_loss": 0.0643,
+        "train_acc": 0.9751,
+        "val_loss": 0.1251,
+        "val_acc": 0.9597,
+        "lr": 1.25e-05,
+        "gpu_compute_util_pct": 41.2,
+        "sys_ram_util_pct": 46.7
+    }
+]

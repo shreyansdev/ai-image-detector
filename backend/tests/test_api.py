@@ -109,21 +109,31 @@ def test_get_models_endpoint(client):
     assert "efficientnet" in model_ids
     assert "forensicnet" in model_ids
 
+    import json
+    from pathlib import Path
+    ml_dir = Path(__file__).resolve().parent.parent / "ml"
+    eff_json = json.loads((ml_dir / "evaluation_results_v2data.json").read_text(encoding="utf-8"))
+    fn_json = json.loads((ml_dir / "evaluation_results_forensicnet_v2data.json").read_text(encoding="utf-8"))
+
     eff = model_ids["efficientnet"]
     assert eff["display_name"] == "EfficientNet-B0"
-    assert eff["test_accuracy"] == 0.9782
-    assert eff["auc_roc"] == 0.9979
+    assert eff["test_accuracy"] == eff_json["overall_accuracy"]
+    assert eff["auc_roc"] == eff_json["auc_roc_score"]
     assert eff["params"] == "4.66M"
-    assert eff["avg_inference_ms_gpu"] == 3.78
+    assert eff["avg_inference_ms_gpu"] == eff_json["inference_speed_ms"]["gpu_per_image"]
     assert eff["available"] is True
 
     fn = model_ids["forensicnet"]
     assert fn["display_name"] == "ForensicNet"
-    assert fn["test_accuracy"] == 0.9483
-    assert fn["auc_roc"] == 0.9903
+    assert fn["test_accuracy"] == fn_json["overall_accuracy"]
+    assert fn["auc_roc"] == fn_json["auc_roc_score"]
     assert fn["params"] == "1.05M"
-    assert fn["avg_inference_ms_gpu"] == 1.78
+    assert fn["avg_inference_ms_gpu"] == fn_json["inference_speed_ms"]["gpu_per_image"]
     assert fn["available"] is True
+
+    # Confirm default production paths resolve to _v2data weights
+    assert find_model_weights_path("efficientnet").endswith("best_efficientnet_b0_v2data.pth")
+    assert find_model_weights_path("forensicnet").endswith("best_forensicnet_v2data.pth")
 
 
 def test_predict_with_efficientnet_model(client, valid_jpeg_bytes):
@@ -336,6 +346,71 @@ def test_find_model_weights_path_env_override(tmp_path, monkeypatch):
     monkeypatch.setenv("MODEL_WEIGHTS_PATH", str(fake_weight_file))
     found = find_model_weights_path("efficientnet")
     assert found == str(fake_weight_file)
+
+
+def test_missing_or_corrupt_weights_mark_model_unavailable(client, valid_jpeg_bytes, tmp_path, monkeypatch):
+    """23. Test missing or corrupt weights mark the model unavailable instead of serving random weights."""
+    from app.services import inference
+
+    orig_models = dict(inference._models)
+    orig_statuses = dict(inference._model_statuses)
+    orig_params = dict(inference._model_params)
+    try:
+        # Case A: Missing weights file
+        inference._models["forensicnet"] = None
+        inference._model_statuses["forensicnet"] = False
+        inference._model_params["forensicnet"] = None
+        monkeypatch.setattr(
+            inference,
+            "find_model_weights_path",
+            lambda model_id="efficientnet": None if model_id == "forensicnet" else orig_models.get(model_id) and str(tmp_path / "unused"),
+        )
+        statuses = inference.initialize_models()
+        assert statuses["forensicnet"] is False
+        assert inference._models["forensicnet"] is None
+        assert inference.is_model_loaded("forensicnet") is False
+
+        resp = client.post(
+            "/api/v1/predict",
+            data={"model": "forensicnet"},
+            files={"image": ("sample.jpg", valid_jpeg_bytes, "image/jpeg")},
+        )
+        assert resp.status_code == 503
+
+        # Case B: Corrupt weights file
+        bad_file = tmp_path / "corrupt_forensicnet.pth"
+        bad_file.write_bytes(b"not a valid torch checkpoint")
+        inference._models["forensicnet"] = None
+        inference._model_statuses["forensicnet"] = False
+        monkeypatch.setattr(
+            inference,
+            "find_model_weights_path",
+            lambda model_id="efficientnet": str(bad_file) if model_id == "forensicnet" else None,
+        )
+        statuses = inference.initialize_models()
+        assert statuses["forensicnet"] is False
+        assert inference._models["forensicnet"] is None
+        assert inference.is_model_loaded("forensicnet") is False
+    finally:
+        inference._models.clear()
+        inference._models.update(orig_models)
+        inference._model_statuses.clear()
+        inference._model_statuses.update(orig_statuses)
+        inference._model_params.clear()
+        inference._model_params.update(orig_params)
+
+
+def test_shared_preprocessing_per_model_transforms():
+    """24. Test shared preprocessing applies Resize(256) for EfficientNet and Resize(240) for ForensicNet."""
+    from ml.preprocessing import get_eval_transform
+
+    eff_tf = get_eval_transform("efficientnet")
+    fn_tf = get_eval_transform("forensicnet")
+
+    assert eff_tf.transforms[0].size == 256
+    assert eff_tf.transforms[1].size == (224, 224)
+    assert fn_tf.transforms[0].size == 240
+    assert fn_tf.transforms[1].size == (224, 224)
 
 
 def test_static_asset_cache_control_headers(client):

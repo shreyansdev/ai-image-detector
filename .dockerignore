@@ -1,7 +1,11 @@
 .git
 .gitignore
 .venv
+backend/.venv
 venv
+.env
+backend/.env
+frontend/.env
 ENV
 __pycache__
 *.pyc

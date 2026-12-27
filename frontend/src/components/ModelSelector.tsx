@@ -136,19 +136,19 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     <div className="stat-row" style={{ fontSize: '0.75rem', marginBottom: '4px', fontFamily: 'var(--terminal-font)' }}>
                       <span style={{ opacity: 0.6 }}>ACCURACY</span>
                       <span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>
-                        {(m.test_accuracy * 100).toFixed(2)}%
+                        {m.test_accuracy !== null ? `${(m.test_accuracy * 100).toFixed(2)}%` : 'N/A'}
                       </span>
                     </div>
                     <div className="stat-row" style={{ fontSize: '0.75rem', marginBottom: '4px', fontFamily: 'var(--terminal-font)' }}>
                       <span style={{ opacity: 0.6 }}>AUC_ROC</span>
                       <span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>
-                        {m.auc_roc.toFixed(4)}
+                        {m.auc_roc !== null ? m.auc_roc.toFixed(4) : 'N/A'}
                       </span>
                     </div>
                     <div className="stat-row" style={{ fontSize: '0.75rem', marginBottom: '0px', fontFamily: 'var(--terminal-font)' }}>
-                      <span style={{ opacity: 0.6 }}>GPU_SPEED</span>
+                      <span style={{ opacity: 0.6 }}>GPU_SPEED (RTX 3050)</span>
                       <span style={{ color: 'var(--primary-cyan)', fontWeight: 'bold' }}>
-                        ~{m.avg_inference_ms_gpu.toFixed(2)} ms
+                        {m.avg_inference_ms_gpu !== null ? `~${m.avg_inference_ms_gpu.toFixed(2)} ms` : 'N/A'}
                       </span>
                     </div>
                   </div>

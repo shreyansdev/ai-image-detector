@@ -86,7 +86,7 @@ def load_trained_model(model_path: str, device: torch.device):
         sys.exit(1)
 
     print(f"[INFO] Loading model weights from: '{resolved_path}'")
-    state_dict = torch.load(resolved_path, map_location=device)
+    state_dict = torch.load(resolved_path, map_location=device, weights_only=True)
 
     # Detect architecture based on state_dict keys or filename
     if "fc.weight" in state_dict or "resnet" in os.path.basename(resolved_path).lower():
@@ -151,13 +151,15 @@ def benchmark_inference_speed(model: nn.Module, device: torch.device, input_size
     return cpu_ms, gpu_ms
 
 
-def evaluate_model(data_path: str, model_path: str, device=None):
+def evaluate_model(data_path: str, model_path: str, device=None, manifest_path=None):
     device = device or get_device()
     print(f"=== EVALUATION PIPELINE STARTED ===")
     print(f"Target Device: {device}")
 
-    # Load test dataloader
-    _, _, test_loader, class_to_idx = get_dataloaders(data_path, batch_size=32, num_workers=2)
+    # Load test dataloader using shared EfficientNet preprocessing (Resize(256) + CenterCrop(224))
+    _, _, test_loader, class_to_idx = get_dataloaders(
+        data_path, batch_size=32, num_workers=2, model_id="efficientnet", manifest_path=manifest_path
+    )
     print(f"Class Mapping: {class_to_idx}")
 
     # Map class indices to target labels ("AI Generated" vs "Real")
@@ -318,6 +320,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Evaluate trained AI Image Detector model.")
     parser.add_argument("--data_path", type=str, default="data", help="Path to dataset root folder.")
     parser.add_argument("--model_path", type=str, default=default_model, help="Path to trained model weights.")
+    parser.add_argument("--manifest_path", type=str, default=None, help="Path to split manifest CSV (defaults to split_manifest_v1.csv if present; pass '' to disable).")
 
     args = parser.parse_args()
-    evaluate_model(args.data_path, args.model_path)
+    evaluate_model(args.data_path, args.model_path, manifest_path=args.manifest_path)

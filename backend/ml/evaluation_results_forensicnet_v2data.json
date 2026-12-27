@@ -1,0 +1,29 @@
+{
+    "model_architecture": "forensicnet",
+    "weights_file": "best_forensicnet_v2data.pth",
+    "evaluation_set": "fair_test_list_v1.csv (leak-free, n=4215: datasetA=1107, datasetB=3108)",
+    "overall_accuracy": 0.9345,
+    "auc_roc_score": 0.9822,
+    "total_parameters": 1048942,
+    "macro_metrics": {
+        "precision": 0.9311,
+        "recall": 0.9333,
+        "f1_score": 0.9321
+    },
+    "per_class_metrics": {
+        "AI Generated": {
+            "precision": 0.9502,
+            "recall": 0.9396,
+            "f1_score": 0.9449
+        },
+        "Real": {
+            "precision": 0.9119,
+            "recall": 0.927,
+            "f1_score": 0.9194
+        }
+    },
+    "inference_speed_ms": {
+        "cpu_per_image": 61.35,
+        "gpu_per_image": 1.77
+    }
+}

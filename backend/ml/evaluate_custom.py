@@ -64,7 +64,7 @@ def load_trained_forensicnet(model_path: str, device: torch.device):
 
     print(f"[INFO] Loading ForensicNet model weights from: '{resolved_path}'")
     model = ForensicNet(num_classes=2)
-    state_dict = torch.load(resolved_path, map_location=device)
+    state_dict = torch.load(resolved_path, map_location=device, weights_only=True)
     model.load_state_dict(state_dict)
     model.to(device)
     model.eval()
@@ -120,7 +120,7 @@ def benchmark_inference_speed(model: nn.Module, device: torch.device, input_size
     return cpu_ms, gpu_ms
 
 
-def evaluate_forensicnet(data_path: str = None, model_path: str = None, device=None):
+def evaluate_forensicnet(data_path: str = None, model_path: str = None, device=None, manifest_path=None):
     device = device or get_device()
     ml_dir = os.path.dirname(os.path.abspath(__file__))
     if data_path is None:
@@ -131,9 +131,12 @@ def evaluate_forensicnet(data_path: str = None, model_path: str = None, device=N
     print(f"=== FORENSICNET EVALUATION PIPELINE STARTED ===")
     print(f"Target Device: {device}")
 
-    # Load test dataloader using seed 42 to ensure identical test split
+    # Load test dataloader using seed 42 and shared ForensicNet preprocessing (Resize(240) + CenterCrop(224))
     num_workers = 4 if torch.cuda.is_available() else 2
-    _, _, test_loader, class_to_idx = get_dataloaders(data_path, batch_size=32, num_workers=num_workers, seed=42)
+    _, _, test_loader, class_to_idx = get_dataloaders(
+        data_path, batch_size=32, num_workers=num_workers, seed=42,
+        model_id="forensicnet", manifest_path=manifest_path,
+    )
     print(f"Class Mapping: {class_to_idx}")
 
     # Map class indices to target labels ("AI Generated" vs "Real")
@@ -220,11 +223,13 @@ def evaluate_forensicnet(data_path: str = None, model_path: str = None, device=N
     cpu_ms, gpu_ms = benchmark_inference_speed(model, device)
 
     # 4. JSON Results Export
+    total_params = sum(p.numel() for p in model.parameters())
     results = {
         "model_architecture": "forensicnet",
         "weights_file": os.path.basename(loaded_weights_path),
         "overall_accuracy": round(float(acc), 4),
         "auc_roc_score": round(float(auc_score), 4),
+        "total_parameters": int(total_params),
         "macro_metrics": {
             "precision": round(float(prec_macro), 4),
             "recall": round(float(rec_macro), 4),
@@ -292,6 +297,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Evaluate trained ForensicNet AI Image Detector model.")
     parser.add_argument("--data_path", type=str, default=default_data, help="Path to dataset root folder.")
     parser.add_argument("--model_path", type=str, default=default_model, help="Path to trained model weights.")
+    parser.add_argument("--manifest_path", type=str, default=None, help="Path to split manifest CSV (defaults to split_manifest_v1.csv if present; pass '' to disable).")
 
     args = parser.parse_args()
-    evaluate_forensicnet(args.data_path, args.model_path)
+    evaluate_forensicnet(args.data_path, args.model_path, manifest_path=args.manifest_path)

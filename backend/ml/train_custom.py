@@ -35,10 +35,32 @@ from tqdm import tqdm
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 try:
     from custom_model import ForensicNet, BayarConv2d
-    from dataset import resolve_dataset_dir, TransformedSubset, IMAGENET_MEAN, IMAGENET_STD
+    from dataset import (
+        resolve_dataset_dir,
+        resolve_manifest_path,
+        ManifestImageDataset,
+        TransformedSubset,
+        build_balanced_source_class_sampler,
+        _subset_balanced_indices,
+        IMAGENET_MEAN,
+        IMAGENET_STD,
+    )
+    from preprocessing import get_eval_transform
+    from augmentations import get_robust_train_transform
 except ImportError:
     from backend.ml.custom_model import ForensicNet, BayarConv2d
-    from backend.ml.dataset import resolve_dataset_dir, TransformedSubset, IMAGENET_MEAN, IMAGENET_STD
+    from backend.ml.dataset import (
+        resolve_dataset_dir,
+        resolve_manifest_path,
+        ManifestImageDataset,
+        TransformedSubset,
+        build_balanced_source_class_sampler,
+        _subset_balanced_indices,
+        IMAGENET_MEAN,
+        IMAGENET_STD,
+    )
+    from backend.ml.preprocessing import get_eval_transform
+    from backend.ml.augmentations import get_robust_train_transform
 
 
 class GPUUtilMonitor:
@@ -89,63 +111,104 @@ def get_device() -> torch.device:
     return torch.device("cpu")
 
 
-def get_forensic_transforms():
+def get_forensic_transforms(use_robust_aug: bool = False):
     """
-    Returns gentle training and validation transformation pipelines designed to
-    preserve delicate forensic noise residuals and frequency domain artifacts.
+    Returns training and validation transformation pipelines for ForensicNet.
+    Validation/test ALWAYS stays clean with Resize(240, bilinear) + CenterCrop(224).
     """
-    train_transform = transforms.Compose([
-        transforms.Resize(240, interpolation=transforms.InterpolationMode.BILINEAR),
-        transforms.RandomCrop(224),
-        transforms.RandomHorizontalFlip(),
-        transforms.RandomRotation(degrees=5, interpolation=transforms.InterpolationMode.BILINEAR),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD)
-    ])
+    if use_robust_aug:
+        train_transform = get_robust_train_transform(crop_size=224, include_tensor_norm=True)
+    else:
+        train_transform = transforms.Compose([
+            transforms.Resize(240, interpolation=transforms.InterpolationMode.BILINEAR),
+            transforms.RandomCrop(224),
+            transforms.RandomHorizontalFlip(),
+            transforms.RandomRotation(degrees=5, interpolation=transforms.InterpolationMode.BILINEAR),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD)
+        ])
 
-    val_transform = transforms.Compose([
-        transforms.Resize(240, interpolation=transforms.InterpolationMode.BILINEAR),
-        transforms.CenterCrop(224),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD)
-    ])
+    val_transform = get_eval_transform("forensicnet")
 
     return train_transform, val_transform
 
 
-def get_forensic_dataloaders(data_dir: str, batch_size: int = 32, num_workers: int = 6, seed: int = 42):
+def get_forensic_dataloaders(
+    data_dir: str,
+    batch_size: int = 32,
+    num_workers: int = 6,
+    seed: int = 42,
+    manifest_path=None,
+    use_robust_aug: bool = False,
+    balanced_sampling: bool = False,
+    dedup_train: bool = False,
+    epoch_samples: int = None,
+    max_train_samples: int = None,
+    max_val_samples: int = None,
+):
     """
-    Creates DataLoaders for train, validation, and test splits with gentle forensic transforms.
-    Includes persistent_workers, prefetch_factor, and pin_memory optimizations.
+    Creates DataLoaders for train, validation, and test splits for ForensicNet.
+    Uses the saved split manifest when present/specified, and supports training-only
+    robust augmentations, exact SHA-256 train deduplication, and balanced sampling.
     """
     resolved_dir = resolve_dataset_dir(data_dir)
-    raw_dataset = datasets.ImageFolder(root=resolved_dir, transform=None)
-    
-    if len(raw_dataset) == 0:
-        raise ValueError(f"No valid images found in dataset directory '{resolved_dir}'.")
+    resolved_manifest = resolve_manifest_path(manifest_path)
+    train_transform, val_transform = get_forensic_transforms(use_robust_aug=use_robust_aug)
 
-    total_size = len(raw_dataset)
-    train_size = int(0.70 * total_size)
-    val_size = int(0.15 * total_size)
-    test_size = total_size - train_size - val_size
+    if resolved_manifest is not None:
+        train_dataset = ManifestImageDataset(
+            resolved_dir, resolved_manifest, "train",
+            transform=train_transform, dedup_exact_sha256=dedup_train,
+        )
+        val_dataset = ManifestImageDataset(resolved_dir, resolved_manifest, "val", transform=val_transform)
+        test_dataset = ManifestImageDataset(resolved_dir, resolved_manifest, "test", transform=val_transform)
+        class_to_idx = train_dataset.class_to_idx
+    else:
+        raw_dataset = datasets.ImageFolder(root=resolved_dir, transform=None)
 
-    generator = torch.Generator().manual_seed(seed)
-    train_sub, val_sub, test_sub = random_split(
-        raw_dataset, [train_size, val_size, test_size], generator=generator
-    )
+        if len(raw_dataset) == 0:
+            raise ValueError(f"No valid images found in dataset directory '{resolved_dir}'.")
 
-    train_transform, val_transform = get_forensic_transforms()
+        total_size = len(raw_dataset)
+        train_size = int(0.70 * total_size)
+        val_size = int(0.15 * total_size)
+        test_size = total_size - train_size - val_size
 
-    train_dataset = TransformedSubset(train_sub, transform=train_transform)
-    val_dataset = TransformedSubset(val_sub, transform=val_transform)
-    test_dataset = TransformedSubset(test_sub, transform=val_transform)
+        generator = torch.Generator().manual_seed(seed)
+        train_sub, val_sub, test_sub = random_split(
+            raw_dataset, [train_size, val_size, test_size], generator=generator
+        )
+
+        train_dataset = TransformedSubset(train_sub, transform=train_transform)
+        val_dataset = TransformedSubset(val_sub, transform=val_transform)
+        test_dataset = TransformedSubset(test_sub, transform=val_transform)
+        class_to_idx = raw_dataset.class_to_idx
+
+    if dedup_train and hasattr(train_dataset, "exact_dups_dropped"):
+        print(f"[INFO] Exact SHA-256 train dedup dropped {train_dataset.exact_dups_dropped:,} duplicate copies (kept {len(train_dataset):,} unique train images).")
+
+    sampler = None
+    shuffle_train = True
+    if max_train_samples is not None and max_train_samples < len(train_dataset):
+        train_dataset = _subset_balanced_indices(train_dataset, max_train_samples, seed=seed)
+        print(f"[INFO] Subsampled train split to {len(train_dataset):,} balanced images.")
+    elif balanced_sampling and hasattr(train_dataset, "sources"):
+        sampler, strata_counts, num_s = build_balanced_source_class_sampler(
+            train_dataset, num_samples=epoch_samples, seed=seed
+        )
+        shuffle_train = False
+        print(f"[INFO] Balanced (source, class) WeightedRandomSampler enabled: strata={strata_counts} | samples/epoch={num_s:,}")
+
+    if max_val_samples is not None and max_val_samples < len(val_dataset):
+        val_dataset = _subset_balanced_indices(val_dataset, max_val_samples, seed=seed)
+        print(f"[INFO] Subsampled val split to {len(val_dataset):,} balanced images.")
 
     pin_memory = torch.cuda.is_available()
     persistent = (num_workers > 0)
     prefetch = 4 if num_workers > 0 else None
 
     train_loader = DataLoader(
-        train_dataset, batch_size=batch_size, shuffle=True,
+        train_dataset, batch_size=batch_size, shuffle=shuffle_train, sampler=sampler,
         num_workers=num_workers, pin_memory=pin_memory,
         persistent_workers=persistent, prefetch_factor=prefetch
     )
@@ -160,7 +223,7 @@ def get_forensic_dataloaders(data_dir: str, batch_size: int = 32, num_workers: i
         persistent_workers=persistent, prefetch_factor=prefetch
     )
 
-    return train_loader, val_loader, test_loader, raw_dataset.class_to_idx
+    return train_loader, val_loader, test_loader, class_to_idx
 
 
 def init_forensicnet_weights(model: nn.Module):
@@ -282,10 +345,19 @@ def train_forensicnet(args):
     train_loader, val_loader, test_loader, class_to_idx = get_forensic_dataloaders(
         data_dir=args.data_path,
         batch_size=args.batch_size,
-        num_workers=args.num_workers
+        num_workers=args.num_workers,
+        manifest_path=getattr(args, "manifest_path", None),
+        use_robust_aug=getattr(args, "robust_aug", False),
+        balanced_sampling=getattr(args, "balanced_sampling", False),
+        dedup_train=getattr(args, "dedup_train", False),
+        epoch_samples=getattr(args, "epoch_samples", None),
+        max_train_samples=getattr(args, "max_train_samples", None),
+        max_val_samples=getattr(args, "max_val_samples", None),
     )
     print(f"Class Mapping: {class_to_idx}")
     print(f"Splits: Train = {len(train_loader.dataset)}, Val = {len(val_loader.dataset)}, Test = {len(test_loader.dataset)}")
+    if getattr(args, "robust_aug", False):
+        print("Training Augmentations: ROBUST (JPEG 30-100 p=0.5, blur 0-3 p=0.5, downscale/upscale p=0.3, mild color/sharpen/denoise) | Val/Test: CLEAN Resize(240)+CenterCrop(224)")
 
     # Check RAM Cache Feasibility
     total_imgs = len(train_loader.dataset) + len(val_loader.dataset) + len(test_loader.dataset)
@@ -334,9 +406,21 @@ def train_forensicnet(args):
     # Output file paths
     output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model_weights")
     os.makedirs(output_dir, exist_ok=True)
-    best_model_path = os.path.join(output_dir, "best_forensicnet.pth")
-    checkpoint_path = os.path.join(output_dir, "checkpoint_forensicnet_last.pth")
-    log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "training_log_forensicnet.json")
+    suffix = getattr(args, "output_suffix", "") or ""
+    if suffix and not suffix.startswith("_"):
+        suffix = f"_{suffix}"
+    best_model_path = os.path.join(output_dir, f"best_forensicnet{suffix}.pth")
+    checkpoint_path = os.path.join(output_dir, f"checkpoint_forensicnet_last{suffix}.pth")
+    log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"training_log_forensicnet{suffix}.json")
+
+    if suffix:
+        legacy_best = os.path.join(output_dir, "best_forensicnet.pth")
+        legacy_ckpt = os.path.join(output_dir, "checkpoint_forensicnet_last.pth")
+        assert best_model_path != legacy_best and checkpoint_path != legacy_ckpt, "Refusing to overwrite legacy ForensicNet weights/checkpoint!"
+
+    print(f"Output Weights Path : {best_model_path}")
+    print(f"Output Checkpoint   : {checkpoint_path}")
+    print(f"Output Log Path     : {log_path}")
 
     # Handle fresh start flag
     if args.fresh_start and os.path.exists(checkpoint_path):
@@ -359,7 +443,7 @@ def train_forensicnet(args):
     # Resume from existing checkpoint if present
     if os.path.exists(checkpoint_path):
         try:
-            checkpoint = torch.load(checkpoint_path, map_location=device)
+            checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
             completed_epoch = checkpoint['epoch']
             print(f"Found existing ForensicNet checkpoint. Resuming from epoch {completed_epoch + 1}.")
             
@@ -507,7 +591,7 @@ def train_forensicnet(args):
                 # Reload model weights from last known-good checkpoint
                 if os.path.exists(checkpoint_path):
                     try:
-                        ckpt = torch.load(checkpoint_path, map_location=device)
+                        ckpt = torch.load(checkpoint_path, map_location=device, weights_only=True)
                         model.load_state_dict(ckpt['model_state_dict'])
                         print(f"--> Reloaded model weights from last known-good checkpoint (epoch {ckpt['epoch']}).")
                     except Exception:
@@ -588,6 +672,16 @@ def train_forensicnet(args):
                 print(f"\n[INFO] Early stopping triggered! Validation loss did not improve for 8 consecutive epochs.")
                 break
 
+            stop_after = getattr(args, "stop_after_epoch", None)
+            if stop_after is not None and epoch >= stop_after and epoch < args.epochs:
+                print(f"\n[INFO] --stop_after_epoch {stop_after} reached. Checkpoint saved to '{checkpoint_path}'. Exiting cleanly for resume test.")
+                return {
+                    "stopped_early_for_resume": True,
+                    "completed_epoch": epoch,
+                    "checkpoint_path": checkpoint_path,
+                    "best_val_acc": best_val_acc,
+                }
+
     except KeyboardInterrupt:
         if device.type == "cuda":
             gpu_monitor.stop()
@@ -653,19 +747,28 @@ if __name__ == "__main__":
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--data_path", type=str, default="backend/ml/data/merged_dataset", help="Path to merged dataset root folder.")
+    parser.add_argument("--manifest_path", type=str, default=None, help="Path to split manifest CSV (defaults to split_manifest_v1.csv if present; pass '' to disable).")
+    parser.add_argument("--output_suffix", type=str, default="", help="Suffix for weights/checkpoint/log filenames (e.g. _v2data) so existing artifacts are never overwritten.")
+    parser.add_argument("--robust_aug", action="store_true", help="Enable Phase 3 Step B training-only robustness augmentations.")
+    parser.add_argument("--balanced_sampling", action="store_true", help="Sample ~50% datasetA / ~50% datasetB, balanced by class.")
+    parser.add_argument("--dedup_train", action="store_true", help="Keep only one copy of each exact SHA-256 duplicate in training.")
+    parser.add_argument("--epoch_samples", type=int, default=None, help="Samples per epoch when using --balanced_sampling.")
+    parser.add_argument("--max_train_samples", type=int, default=None, help="Cap balanced train subset size (for smoke tests).")
+    parser.add_argument("--max_val_samples", type=int, default=None, help="Cap balanced val subset size (for smoke tests).")
+    parser.add_argument("--stop_after_epoch", type=int, default=None, help="Save checkpoint and exit cleanly after this epoch (for pause/resume testing).")
     parser.add_argument("--epochs", type=int, default=40, help="Maximum number of training epochs.")
     parser.add_argument("--batch_size", type=int, default=32, help="Batch size for DataLoaders.")
     parser.add_argument("--lr", type=float, default=0.0005, help="Initial learning rate for Adam.")
     parser.add_argument("--weight_decay", type=float, default=1e-4, help="Weight decay for Adam optimizer.")
     parser.add_argument("--num_workers", type=int, default=6, help="Number of worker processes for DataLoaders.")
     parser.add_argument("--fresh_start", action="store_true", help="Ignore and delete any existing checkpoint to start training from scratch.")
-    parser.add_argument("--amp", type=str, default="True", help="Enable/disable Mixed Precision (AMP) training (True/False).")
+    parser.add_argument("--amp", type=str, default="False", help="Enable/disable Mixed Precision (AMP) training (True/False). Defaults to False for numerical stability.")
     parser.add_argument("--no_amp", action="store_true", help="Disable Mixed Precision (AMP) training and train in full FP32.")
     parser.add_argument("--tf32", type=str, default="True", help="Enable/disable TF32 mode on Ampere GPU (True/False).")
     parser.add_argument("--compile", action="store_true", help="Enable PyTorch 2.0+ torch.compile(model).")
     parser.add_argument("--channels_last", action="store_true", help="Apply torch.channels_last memory format.")
     parser.add_argument("--find_batch_size", action="store_true", help="Run automatic batch size finder to benchmark throughput across batch sizes.")
-    parser.add_argument("--smoke_test", action="store_true", help="Run a 3-epoch smoke test to verify training stability.")
+    parser.add_argument("--smoke_test", action="store_true", help="Run a 3-epoch smoke test on 5,000 train / 1,000 val images to verify training stability.")
 
     args = parser.parse_args()
     if args.no_amp:
@@ -673,5 +776,11 @@ if __name__ == "__main__":
     else:
         args.amp = args.amp.lower() in ('true', '1', 'yes')
     args.tf32 = args.tf32.lower() in ('true', '1', 'yes')
+    if args.smoke_test:
+        args.epochs = 3
+        if args.max_train_samples is None:
+            args.max_train_samples = 5000
+        if args.max_val_samples is None:
+            args.max_val_samples = 1000
     train_forensicnet(args)
 

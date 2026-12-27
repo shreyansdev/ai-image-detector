@@ -51,10 +51,10 @@ export interface ModelInfo {
   id: string;
   display_name: string;
   description: string;
-  test_accuracy: number;
-  auc_roc: number;
+  test_accuracy: number | null;
+  auc_roc: number | null;
   params: string;
-  avg_inference_ms_gpu: number;
+  avg_inference_ms_gpu: number | null;
   available: boolean;
 }
 
@@ -96,21 +96,21 @@ export const DEFAULT_MODELS: ModelInfo[] = [
   {
     id: "efficientnet",
     display_name: "EfficientNet-B0",
-    description: "Transfer-learned CNN classifier optimized for highest classification accuracy.",
-    test_accuracy: 0.9782,
-    auc_roc: 0.9979,
-    params: "4.66M",
-    avg_inference_ms_gpu: 3.78,
+    description: "Transfer-learned CNN (_v2data), default model — metrics load from backend JSON.",
+    test_accuracy: null,
+    auc_roc: null,
+    params: "—",
+    avg_inference_ms_gpu: null,
     available: true,
   },
   {
     id: "forensicnet",
     display_name: "ForensicNet",
-    description: "Custom tri-stream forensic architecture (spatial, noise residual & frequency analysis), ultra-fast inference.",
-    test_accuracy: 0.9483,
-    auc_roc: 0.9903,
-    params: "1.05M",
-    avg_inference_ms_gpu: 1.78,
+    description: "Custom tri-stream forensic CNN (_v2data: Bayar noise + 2D FFT + RGB) — metrics load from backend JSON.",
+    test_accuracy: null,
+    auc_roc: null,
+    params: "—",
+    avg_inference_ms_gpu: null,
     available: true,
   }
 ];

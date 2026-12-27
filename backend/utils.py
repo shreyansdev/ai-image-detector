@@ -16,7 +16,7 @@ def get_resnet50_model(num_classes=2, checkpoint_path=None):
     
     if checkpoint_path:
         # Map location 'cpu' for safety, can be changed to 'cuda' if GPU available
-        checkpoint = torch.load(checkpoint_path, map_location=torch.device('cpu'))
+        checkpoint = torch.load(checkpoint_path, map_location=torch.device('cpu'), weights_only=True)
         model.load_state_dict(checkpoint)
     
     model.eval()
