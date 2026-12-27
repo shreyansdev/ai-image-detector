@@ -4,10 +4,15 @@ import { SidebarLeft, SidebarRight } from '../components/Sidebars';
 import { ScannerView } from '../components/Scanner';
 import { ResultsView, BatchResultsView } from '../components/Results';
 import { ModelSelector } from '../components/ModelSelector';
-import { analyzeImage, analyzeBatch, checkHealth, getModels, DEFAULT_MODELS } from '../services/api';
+import { analyzeImage, analyzeBatch, checkHealth, getModels } from '../services/api';
 import type { BatchPredictionItemResult, ModelInfo } from '../services/api';
 
 type ViewState = 'uploading' | 'scanning' | 'results';
+type ServerStatus = 'connecting' | 'ready' | 'loading_models' | 'unreachable';
+
+const HEALTH_RETRY_WINDOW_MS = 90_000;
+const HEALTH_RETRY_INTERVAL_MS = 3_000;
+const HEALTH_ATTEMPT_TIMEOUT_MS = 15_000;
 
 export const DetectorPage: React.FC = () => {
   const [view, setView] = useState<ViewState>('uploading');
@@ -15,8 +20,8 @@ export const DetectorPage: React.FC = () => {
   const [results, setResults] = useState<any | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
 
-  // Model selection states
-  const [models, setModels] = useState<ModelInfo[]>(DEFAULT_MODELS);
+  // Model selection states (never populated from hardcoded defaults)
+  const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>('efficientnet');
 
   // Batch specific states
@@ -26,65 +31,64 @@ export const DetectorPage: React.FC = () => {
   const [batchResults, setBatchResults] = useState<BatchPredictionItemResult[] | null>(null);
 
   // Backend integration & warning/error states
-  const [modelLoaded, setModelLoaded] = useState<boolean>(true);
+  const [serverStatus, setServerStatus] = useState<ServerStatus>('connecting');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
-    let pollInterval: ReturnType<typeof setInterval> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const deadline = Date.now() + HEALTH_RETRY_WINDOW_MS;
 
-    const startPolling = () => {
-      if (pollInterval) return;
-      pollInterval = setInterval(async () => {
-        try {
-          const health = await checkHealth(8000);
-          if (!isMounted) return;
-          if (health.model_loaded) {
-            setModelLoaded(true);
-            if (pollInterval) {
-              clearInterval(pollInterval);
-              pollInterval = null;
-            }
-            getModels().then(m => {
-              if (isMounted) setModels(m);
-            }).catch(() => {});
-          }
-        } catch {
-          // Still connecting or booting
-        }
-      }, 3500);
+    const loadModels = () => {
+      getModels()
+        .then((modelsData) => {
+          if (isMounted) setModels(modelsData);
+        })
+        .catch(() => {
+          if (isMounted) setModels([]);
+        });
     };
 
-    // Health check call on mount
-    checkHealth(8000)
-      .then((health) => {
-        if (!isMounted) return;
-        setModelLoaded(health.model_loaded);
-        if (!health.model_loaded) {
-          startPolling();
-        }
-      })
-      .catch(() => {
-        if (!isMounted) return;
-        setModelLoaded(false);
-        startPolling();
-      });
+    const probeHealth = async () => {
+      const remainingMs = deadline - Date.now();
+      const attemptTimeoutMs = Math.min(HEALTH_ATTEMPT_TIMEOUT_MS, Math.max(2_000, remainingMs));
 
-    // Dynamically fetch model metadata on page load
-    getModels()
-      .then((modelsData) => {
-        if (isMounted) setModels(modelsData);
-      })
-      .catch((err) => {
-        console.error('Failed to load model metadata:', err);
-      });
+      try {
+        const health = await checkHealth(attemptTimeoutMs);
+        if (!isMounted) return;
+
+        if (health.model_loaded) {
+          setServerStatus('ready');
+          loadModels();
+          return;
+        }
+
+        // Server responded, but models are still initializing
+        setServerStatus('loading_models');
+        if (Date.now() < deadline) {
+          retryTimer = setTimeout(probeHealth, HEALTH_RETRY_INTERVAL_MS);
+        }
+      } catch {
+        if (!isMounted) return;
+
+        if (Date.now() < deadline) {
+          setServerStatus('connecting');
+          retryTimer = setTimeout(probeHealth, HEALTH_RETRY_INTERVAL_MS);
+        } else {
+          setServerStatus('unreachable');
+          setModels([]);
+        }
+      }
+    };
+
+    probeHealth();
 
     return () => {
       isMounted = false;
-      if (pollInterval) {
-        clearInterval(pollInterval);
+      if (retryTimer) {
+        clearTimeout(retryTimer);
       }
     };
   }, []);
@@ -309,8 +313,28 @@ export const DetectorPage: React.FC = () => {
         <meta name="twitter:image" content="https://ai-image-detector.local/og-image.png" />
       </Helmet>
 
-      {/* Model loading status warning banner */}
-      {!modelLoaded && (
+      {/* Backend connection / model loading status banner */}
+      {serverStatus === 'connecting' && (
+        <div
+          className="warning-banner"
+          style={{
+            background: 'var(--banner-warning-bg)',
+            border: 'var(--border-width-thin) var(--border-style) var(--warning-yellow)',
+            color: 'var(--warning-yellow)',
+            padding: '12px 20px',
+            marginBottom: '25px',
+            textAlign: 'center',
+            borderRadius: 'var(--border-radius-banner)',
+            fontSize: '0.85rem',
+            fontWeight: 'bold',
+            fontFamily: 'var(--terminal-font)'
+          }}
+        >
+          Connecting to server... (waking up API, please wait)
+        </div>
+      )}
+
+      {serverStatus === 'loading_models' && (
         <div
           className="warning-banner"
           style={{
@@ -327,6 +351,26 @@ export const DetectorPage: React.FC = () => {
           }}
         >
           ⚠️ MODEL_LOADING_IN_PROGRESS // PREDICTIONS_PENDING
+        </div>
+      )}
+
+      {serverStatus === 'unreachable' && (
+        <div
+          className="error-banner"
+          style={{
+            background: 'var(--banner-error-bg)',
+            border: 'var(--border-width-thin) var(--border-style) var(--banner-error-border)',
+            color: 'var(--banner-error-border)',
+            padding: '12px 20px',
+            marginBottom: '25px',
+            textAlign: 'center',
+            borderRadius: 'var(--border-radius-banner)',
+            fontSize: '0.85rem',
+            fontWeight: 'bold',
+            fontFamily: 'var(--terminal-font)'
+          }}
+        >
+          Server unreachable. Please try refreshing in a moment.
         </div>
       )}
 

@@ -7,9 +7,13 @@ export const HowItWorksPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    getModels().then((data) => {
-      if (active) setModels(data);
-    });
+    getModels()
+      .then((data) => {
+        if (active) setModels(data);
+      })
+      .catch(() => {
+        if (active) setModels([]);
+      });
     return () => { active = false; };
   }, []);
 

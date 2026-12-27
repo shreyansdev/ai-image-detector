@@ -3,35 +3,30 @@
  */
 
 const getBaseUrl = (): string => {
-  // 1. Explicit Vite environment variable takes top priority
-  if (typeof import.meta !== "undefined" && import.meta.env) {
-    if (import.meta.env.VITE_API_URL) {
-      return (import.meta.env.VITE_API_URL as string).replace(/\/+$/, "");
-    }
-    if (import.meta.env.REACT_APP_API_URL) {
-      return (import.meta.env.REACT_APP_API_URL as string).replace(/\/+$/, "");
-    }
+  // 1. Explicit Vite environment variable takes top priority (e.g. Cloudflare Pages build)
+  const viteApiUrl =
+    typeof import.meta !== "undefined" && import.meta.env
+      ? (import.meta.env.VITE_API_URL as string | undefined)?.trim()
+      : undefined;
+  if (viteApiUrl) {
+    return viteApiUrl.replace(/\/+$/, "");
   }
 
-  // 2. Global process.env fallback
-  const globalProcess = (globalThis as any).process;
-  if (typeof globalProcess !== "undefined" && globalProcess.env && globalProcess.env.REACT_APP_API_URL) {
-    return (globalProcess.env.REACT_APP_API_URL as string).replace(/\/+$/, "");
+  // 2. Development mode defaults to local FastAPI server
+  if (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.DEV) {
+    return "http://localhost:8000";
   }
 
-  // 3. Browser window context: if running locally on Vite dev port 5173, point to backend on 8000
+  // 3. Production fallback uses the same origin (e.g. Docker container serving frontend + API)
   if (typeof window !== "undefined") {
-    if (window.location.hostname === "localhost" && window.location.port === "5173") {
-      return "http://localhost:8000";
-    }
-    // Otherwise fallback to same origin (e.g. monolithic FastAPI serving frontend/dist or reverse proxy)
     return window.location.origin.replace(/\/+$/, "");
   }
 
-  return "http://localhost:8000";
+  return "";
 };
 
-const BASE_URL = getBaseUrl();
+export const API_BASE_URL: string = getBaseUrl();
+const BASE_URL: string = API_BASE_URL;
 
 export interface PredictionResult {
   label: "AI Generated" | "Real" | string;
@@ -92,47 +87,24 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   }
 }
 
-export const DEFAULT_MODELS: ModelInfo[] = [
-  {
-    id: "efficientnet",
-    display_name: "EfficientNet-B0",
-    description: "Transfer-learned CNN (_v2data), default model — metrics load from backend JSON.",
-    test_accuracy: null,
-    auc_roc: null,
-    params: "—",
-    avg_inference_ms_gpu: null,
-    available: true,
-  },
-  {
-    id: "forensicnet",
-    display_name: "ForensicNet",
-    description: "Custom tri-stream forensic CNN (_v2data: Bayar noise + 2D FFT + RGB) — metrics load from backend JSON.",
-    test_accuracy: null,
-    auc_roc: null,
-    params: "—",
-    avg_inference_ms_gpu: null,
-    available: true,
-  }
-];
-
 /**
  * Queries the list of available AI models and their performance metrics from the backend.
+ * Throws if the API is unreachable so callers never display hardcoded default stats.
  */
 export async function getModels(): Promise<ModelInfo[]> {
-  try {
-    const response = await fetchWithTimeout(`${BASE_URL}/api/v1/models`, {
-      method: "GET",
-    });
+  const response = await fetchWithTimeout(`${BASE_URL}/api/v1/models`, {
+    method: "GET",
+  });
 
-    if (!response.ok) {
-      return DEFAULT_MODELS;
-    }
-
-    const data: ModelInfo[] = await response.json();
-    return data && data.length > 0 ? data : DEFAULT_MODELS;
-  } catch (error: any) {
-    return DEFAULT_MODELS;
+  if (!response.ok) {
+    throw new ApiError(`Failed to load model metadata (status ${response.status}).`, response.status);
   }
+
+  const data: ModelInfo[] = await response.json();
+  if (!Array.isArray(data)) {
+    throw new ApiError("Invalid model metadata response.", 502);
+  }
+  return data;
 }
 
 /**

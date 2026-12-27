@@ -8,7 +8,7 @@ COPY frontend/package*.json ./
 RUN npm ci
 
 COPY frontend/ ./
-RUN npm run build
+RUN rm -f .env.production .env.local .env.production.local && npm run build
 
 # =============================================================================
 # Stage 2: Production Python Backend Runtime

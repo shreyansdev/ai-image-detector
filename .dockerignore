@@ -6,6 +6,9 @@ venv
 .env
 backend/.env
 frontend/.env
+frontend/.env.production
+frontend/.env.local
+frontend/.env.production.local
 ENV
 __pycache__
 *.pyc
