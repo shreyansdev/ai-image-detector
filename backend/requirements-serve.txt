@@ -1,0 +1,12 @@
+# Slim CPU-only runtime dependencies for serving the FastAPI app (e.g. Render).
+# Training and evaluation continue to use requirements.txt / backend/requirements.txt.
+# PyTorch and torchvision versions match the training environment (torch 2.5.1, torchvision 0.20.1).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.5.1+cpu
+torchvision==0.20.1+cpu
+fastapi>=0.115.0
+uvicorn>=0.30.0
+python-multipart>=0.0.9
+pillow>=10.2.0
+python-dotenv>=1.0.0
+pydantic>=2.6.0

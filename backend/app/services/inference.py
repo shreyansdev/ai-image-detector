@@ -136,6 +136,27 @@ def format_params_count(count: int) -> str:
     return str(count)
 
 
+def _configure_cpu_threads() -> None:
+    """Optionally limit PyTorch CPU threads via env vars (no-op when unset)."""
+    torch_threads = os.getenv("TORCH_NUM_THREADS")
+    if torch_threads:
+        try:
+            n = max(1, int(torch_threads))
+            torch.set_num_threads(n)
+            logger.info(f"Configured PyTorch intra-op threads: {n}")
+        except ValueError:
+            logger.warning(f"Invalid TORCH_NUM_THREADS value: '{torch_threads}'")
+
+    interop_threads = os.getenv("TORCH_NUM_INTEROP_THREADS")
+    if interop_threads:
+        try:
+            n = max(1, int(interop_threads))
+            torch.set_num_interop_threads(n)
+            logger.info(f"Configured PyTorch inter-op threads: {n}")
+        except (ValueError, RuntimeError) as e:
+            logger.warning(f"Could not set TORCH_NUM_INTEROP_THREADS='{interop_threads}': {e}")
+
+
 def initialize_models() -> Dict[str, bool]:
     """
     Loads EfficientNet-B0 and ForensicNet as separate singleton model instances at application startup.
@@ -144,6 +165,7 @@ def initialize_models() -> Dict[str, bool]:
     """
     global _models, _device, _model_statuses, _model_params
 
+    _configure_cpu_threads()
     device = get_device()
 
     # 1. Initialize EfficientNet-B0
