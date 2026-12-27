@@ -60,10 +60,15 @@ _EVAL_TRANSFORMS: Dict[str, transforms.Compose] = {
 
 
 def preprocess_pil_image(image: Image.Image, model_id: str = "efficientnet") -> torch.Tensor:
-    """Converts a PIL Image to RGB and returns a batched [1, 3, H, W] tensor."""
+    """Converts a PIL Image to RGB (only if needed) and returns a batched [1, 3, H, W] tensor."""
     canonical = normalize_model_id(model_id)
+    if image.mode == "RGB":
+        return _EVAL_TRANSFORMS[canonical](image).unsqueeze(0)
     rgb = image.convert("RGB")
-    return _EVAL_TRANSFORMS[canonical](rgb).unsqueeze(0)
+    try:
+        return _EVAL_TRANSFORMS[canonical](rgb).unsqueeze(0)
+    finally:
+        rgb.close()
 
 
 def preprocess_image_bytes(image_bytes: bytes, model_id: str = "efficientnet") -> torch.Tensor:
@@ -74,7 +79,12 @@ def preprocess_image_bytes(image_bytes: bytes, model_id: str = "efficientnet") -
     canonical = normalize_model_id(model_id)
     try:
         with Image.open(io.BytesIO(image_bytes)) as image:
+            if image.mode == "RGB":
+                return _EVAL_TRANSFORMS[canonical](image).unsqueeze(0)
             rgb = image.convert("RGB")
-        return _EVAL_TRANSFORMS[canonical](rgb).unsqueeze(0)
+            try:
+                return _EVAL_TRANSFORMS[canonical](rgb).unsqueeze(0)
+            finally:
+                rgb.close()
     except (UnidentifiedImageError, OSError, ValueError, Exception) as exc:
         raise ValueError("Invalid or corrupted image data.") from exc

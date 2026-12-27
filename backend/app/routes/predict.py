@@ -1,6 +1,7 @@
 import io
 import time
 import logging
+import warnings
 from collections import defaultdict, deque
 from typing import Dict, Deque, List, Optional
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request, status
@@ -93,6 +94,7 @@ def get_client_ip(request: Request) -> str:
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB in bytes
+MAX_IMAGE_PIXELS = 40_000_000  # 40 megapixels max before decoding
 
 
 def validate_file_metadata(image: UploadFile):
@@ -109,7 +111,7 @@ def validate_file_metadata(image: UploadFile):
 
 
 def validate_file_binary_integrity(contents: bytes):
-    """Helper to validate file size, magic bytes signature, and PIL integrity."""
+    """Helper to validate file size, magic bytes signature, pixel limit (before decoding), and PIL integrity."""
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -123,8 +125,31 @@ def validate_file_binary_integrity(contents: bytes):
         )
 
     try:
-        img_verify = Image.open(io.BytesIO(contents))
-        img_verify.verify()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(contents)) as img_check:
+                width, height = img_check.size
+                total_pixels = width * height
+                if total_pixels > MAX_IMAGE_PIXELS:
+                    megapixels = total_pixels / 1_000_000.0
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=(
+                            f"Image dimensions ({width}x{height}, {megapixels:.1f} megapixels) "
+                            f"exceed the maximum allowed limit of {MAX_IMAGE_PIXELS // 1_000_000} megapixels."
+                        )
+                    )
+                img_check.verify()
+    except HTTPException:
+        raise
+    except Image.DecompressionBombError:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=(
+                f"Image dimensions exceed the maximum allowed limit of "
+                f"{MAX_IMAGE_PIXELS // 1_000_000} megapixels."
+            )
+        )
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -259,9 +284,10 @@ async def predict_batch(
     valid_tensors = []
     valid_filenames: List[str] = []
 
-    # Step 1: Validate metadata, verify magic bytes, and preprocess image tensors
+    # Step 1: Validate metadata, check pixel limit, and decode/preprocess one image at a time
     for idx, image in enumerate(images):
         filename = image.filename or "unknown"
+        contents: Optional[bytes] = None
         try:
             validate_file_metadata(image)
 
@@ -302,6 +328,12 @@ async def predict_batch(
                 error="An error occurred while processing the image."
             )
             failure_count += 1
+        finally:
+            contents = None
+            try:
+                await image.close()
+            except Exception:
+                pass
 
     # Step 2: Perform single batched GPU/CPU forward pass for all valid images
     if valid_tensors:

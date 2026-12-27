@@ -432,3 +432,174 @@ def test_static_asset_cache_control_headers(client):
                 assert "immutable" in resp_asset.headers.get("Cache-Control", "")
 
 
+def _make_solid_jpeg_bytes(width: int, height: int, quality: int = 50) -> bytes:
+    """Creates a compact solid-color JPEG of exact pixel dimensions (<10 MB even at 41+ MP)."""
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    img = Image.new("RGB", (width, height), (120, 140, 160))
+    img.save(buf, format="JPEG", quality=quality)
+    img.close()
+    return buf.getvalue()
+
+
+def test_predict_rejects_over_40mp_before_decoding(client, monkeypatch):
+    """25. Single predict rejects >40 MP images with HTTP 413 before decoding pixel data."""
+    from PIL import Image
+    from app.routes import predict as predict_route
+
+    over_40mp_bytes = _make_solid_jpeg_bytes(6400, 6401)  # 40,966,400 px
+    assert len(over_40mp_bytes) < 10 * 1024 * 1024
+
+    decode_calls = []
+
+    def fail_if_called(*args, **kwargs):
+        decode_calls.append("called")
+        raise AssertionError("Pixel decoding must not run for images exceeding 40 megapixels")
+
+    monkeypatch.setattr(Image.Image, "load", fail_if_called)
+    monkeypatch.setattr(Image.Image, "convert", fail_if_called)
+    monkeypatch.setattr(predict_route, "predict", fail_if_called)
+
+    response = client.post(
+        "/api/v1/predict",
+        files={"image": ("huge.jpg", over_40mp_bytes, "image/jpeg")},
+    )
+    assert response.status_code == 413
+    detail = response.json()["detail"]
+    assert "40 megapixels" in detail
+    assert "6400x6401" in detail
+    assert decode_calls == []
+
+
+def test_predict_batch_rejects_over_40mp_partial_success(client, valid_jpeg_bytes, valid_png_bytes, monkeypatch):
+    """26. Batch predict rejects >40 MP images before decoding while valid items still succeed."""
+    from app.routes import predict as predict_route
+
+    over_40mp_bytes = _make_solid_jpeg_bytes(6400, 6401)
+    orig_preprocess = predict_route.preprocess_image_bytes
+    seen_sizes = []
+
+    def spy_preprocess(image_bytes, model_id="efficientnet"):
+        seen_sizes.append(len(image_bytes))
+        return orig_preprocess(image_bytes, model_id=model_id)
+
+    monkeypatch.setattr(predict_route, "preprocess_image_bytes", spy_preprocess)
+
+    files = [
+        ("images", ("valid1.jpg", valid_jpeg_bytes, "image/jpeg")),
+        ("images", ("huge.jpg", over_40mp_bytes, "image/jpeg")),
+        ("images", ("valid2.png", valid_png_bytes, "image/png")),
+    ]
+    response = client.post(
+        "/api/v1/predict/batch",
+        headers={"X-Forwarded-For": "198.51.100.201"},
+        files=files,
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 3
+
+    assert data[0]["success"] is True
+    assert data[1]["success"] is False
+    assert "40 megapixels" in data[1]["error"]
+    assert "6400x6401" in data[1]["error"]
+    assert data[2]["success"] is True
+
+    # Only the two valid images were decoded; the >40 MP image was skipped before decoding
+    assert seen_sizes == [len(valid_jpeg_bytes), len(valid_png_bytes)]
+
+
+def test_predict_rejects_decompression_bomb_header(client, valid_jpeg_bytes, monkeypatch):
+    """27. Pillow DecompressionBombError maps to HTTP 413 with the 40 MP error message."""
+    from PIL import Image
+
+    def raise_bomb(*args, **kwargs):
+        raise Image.DecompressionBombError("Image size exceeds limit")
+
+    monkeypatch.setattr(Image, "open", raise_bomb)
+
+    response = client.post(
+        "/api/v1/predict",
+        files={"image": ("bomb.jpg", valid_jpeg_bytes, "image/jpeg")},
+    )
+    assert response.status_code == 413
+    assert "40 megapixels" in response.json()["detail"]
+
+
+def test_pixel_limit_boundary(valid_jpeg_bytes, monkeypatch):
+    """28. Boundary check: 40,000,000 px passes; 40,008,000 px raises HTTP 413."""
+    from fastapi import HTTPException
+    from PIL import Image
+    from app.routes.predict import validate_file_binary_integrity
+
+    class _FakeHeaderImage:
+        def __init__(self, size):
+            self.size = size
+            self.verified = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def verify(self):
+            self.verified = True
+
+    monkeypatch.setattr(Image, "open", lambda *a, **kw: _FakeHeaderImage((8000, 5000)))
+    validate_file_binary_integrity(valid_jpeg_bytes)  # exactly 40,000,000 px -> OK
+
+    monkeypatch.setattr(Image, "open", lambda *a, **kw: _FakeHeaderImage((8000, 5001)))
+    with pytest.raises(HTTPException) as exc_info:
+        validate_file_binary_integrity(valid_jpeg_bytes)
+    assert exc_info.value.status_code == 413
+    assert "40 megapixels" in exc_info.value.detail
+
+
+def test_predict_batch_decodes_one_at_a_time(client, valid_jpeg_bytes, valid_png_bytes, valid_webp_bytes, monkeypatch):
+    """29. Batch endpoint decodes images strictly sequentially and closes each UploadFile after use."""
+    from starlette.datastructures import UploadFile
+    from app.routes import predict as predict_route
+
+    events = []
+    orig_preprocess = predict_route.preprocess_image_bytes
+    orig_close = UploadFile.close
+
+    def spy_preprocess(image_bytes, model_id="efficientnet"):
+        events.append(("decode", len(image_bytes)))
+        return orig_preprocess(image_bytes, model_id=model_id)
+
+    async def spy_close(self):
+        events.append(("close", self.filename))
+        return await orig_close(self)
+
+    monkeypatch.setattr(predict_route, "preprocess_image_bytes", spy_preprocess)
+    monkeypatch.setattr(UploadFile, "close", spy_close)
+
+    files = [
+        ("images", ("a.jpg", valid_jpeg_bytes, "image/jpeg")),
+        ("images", ("b.png", valid_png_bytes, "image/png")),
+        ("images", ("c.webp", valid_webp_bytes, "image/webp")),
+    ]
+    response = client.post(
+        "/api/v1/predict/batch",
+        headers={"X-Forwarded-For": "198.51.100.202"},
+        files=files,
+    )
+    assert response.status_code == 200
+    assert all(item["success"] for item in response.json())
+
+    # Each image's decode completes and its upload handle closes before the next decode starts
+    # (Starlette may call close() again on form teardown after the handler returns.)
+    assert events[:6] == [
+        ("decode", len(valid_jpeg_bytes)),
+        ("close", "a.jpg"),
+        ("decode", len(valid_png_bytes)),
+        ("close", "b.png"),
+        ("decode", len(valid_webp_bytes)),
+        ("close", "c.webp"),
+    ]
+
+
+
