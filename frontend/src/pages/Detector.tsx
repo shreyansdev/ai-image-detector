@@ -4,7 +4,13 @@ import { SidebarLeft, SidebarRight } from '../components/Sidebars';
 import { ScannerView } from '../components/Scanner';
 import { ResultsView, BatchResultsView } from '../components/Results';
 import { ModelSelector } from '../components/ModelSelector';
-import { analyzeImage, analyzeBatch, checkHealth, getModels } from '../services/api';
+import {
+  analyzeImage,
+  analyzeBatch,
+  checkHealth,
+  getModels,
+  MODEL_OPTION_PLACEHOLDERS,
+} from '../services/api';
 import type { BatchPredictionItemResult, ModelInfo } from '../services/api';
 
 type ViewState = 'uploading' | 'scanning' | 'results';
@@ -20,8 +26,8 @@ export const DetectorPage: React.FC = () => {
   const [results, setResults] = useState<any | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
 
-  // Model selection states (never populated from hardcoded defaults)
-  const [models, setModels] = useState<ModelInfo[]>([]);
+  // Model selection states: always show both options; metrics stay "—" until loaded from API
+  const [models, setModels] = useState<ModelInfo[]>(MODEL_OPTION_PLACEHOLDERS);
   const [selectedModel, setSelectedModel] = useState<string>('efficientnet');
 
   // Batch specific states
@@ -38,57 +44,89 @@ export const DetectorPage: React.FC = () => {
 
   useEffect(() => {
     let isMounted = true;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let healthTimer: ReturnType<typeof setTimeout> | null = null;
+    let modelsTimer: ReturnType<typeof setTimeout> | null = null;
     const deadline = Date.now() + HEALTH_RETRY_WINDOW_MS;
+    let modelsLoaded = false;
+    let modelsInFlight = false;
+    let modelsAttempt = 0;
 
-    const loadModels = () => {
-      getModels()
-        .then((modelsData) => {
-          if (isMounted) setModels(modelsData);
-        })
-        .catch(() => {
-          if (isMounted) setModels([]);
-        });
+    const getAttemptTimeoutMs = () => {
+      const remainingMs = deadline - Date.now();
+      return Math.min(HEALTH_ATTEMPT_TIMEOUT_MS, Math.max(2_000, remainingMs));
+    };
+
+    const probeModels = async () => {
+      if (modelsLoaded || modelsInFlight || !isMounted) return;
+      modelsInFlight = true;
+      modelsAttempt += 1;
+      try {
+        const modelsData = await getModels(getAttemptTimeoutMs());
+        if (!isMounted) return;
+        modelsLoaded = true;
+        setModels(modelsData);
+      } catch (err: unknown) {
+        if (!isMounted) return;
+        const reason = err instanceof Error ? err.message : String(err);
+        if (Date.now() < deadline) {
+          console.warn(
+            `[Detector] getModels() attempt ${modelsAttempt} failed (${reason}); retrying in ${HEALTH_RETRY_INTERVAL_MS}ms.`
+          );
+          modelsTimer = setTimeout(probeModels, HEALTH_RETRY_INTERVAL_MS);
+        } else {
+          console.error(
+            `[Detector] getModels() failed after retry window (${modelsAttempt} attempts): ${reason}. Keeping placeholder options with "—" metrics.`
+          );
+          setModels(MODEL_OPTION_PLACEHOLDERS);
+        }
+      } finally {
+        modelsInFlight = false;
+      }
     };
 
     const probeHealth = async () => {
-      const remainingMs = deadline - Date.now();
-      const attemptTimeoutMs = Math.min(HEALTH_ATTEMPT_TIMEOUT_MS, Math.max(2_000, remainingMs));
-
       try {
-        const health = await checkHealth(attemptTimeoutMs);
+        const health = await checkHealth(getAttemptTimeoutMs());
         if (!isMounted) return;
 
         if (health.model_loaded) {
           setServerStatus('ready');
-          loadModels();
+          if (!modelsLoaded && !modelsInFlight && !modelsTimer) {
+            probeModels();
+          }
           return;
         }
 
         // Server responded, but models are still initializing
         setServerStatus('loading_models');
         if (Date.now() < deadline) {
-          retryTimer = setTimeout(probeHealth, HEALTH_RETRY_INTERVAL_MS);
+          healthTimer = setTimeout(probeHealth, HEALTH_RETRY_INTERVAL_MS);
         }
-      } catch {
+      } catch (err: unknown) {
         if (!isMounted) return;
-
+        const reason = err instanceof Error ? err.message : String(err);
         if (Date.now() < deadline) {
+          console.warn(`[Detector] checkHealth() failed (${reason}); retrying in ${HEALTH_RETRY_INTERVAL_MS}ms.`);
           setServerStatus('connecting');
-          retryTimer = setTimeout(probeHealth, HEALTH_RETRY_INTERVAL_MS);
+          healthTimer = setTimeout(probeHealth, HEALTH_RETRY_INTERVAL_MS);
         } else {
+          console.error(`[Detector] Server unreachable after ${HEALTH_RETRY_WINDOW_MS / 1000}s: ${reason}`);
           setServerStatus('unreachable');
-          setModels([]);
+          setModels(MODEL_OPTION_PLACEHOLDERS);
         }
       }
     };
 
     probeHealth();
+    probeModels();
 
     return () => {
       isMounted = false;
-      if (retryTimer) {
-        clearTimeout(retryTimer);
+      if (healthTimer) {
+        clearTimeout(healthTimer);
+      }
+      if (modelsTimer) {
+        clearTimeout(modelsTimer);
       }
     };
   }, []);

@@ -88,23 +88,68 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
 }
 
 /**
- * Queries the list of available AI models and their performance metrics from the backend.
- * Throws if the API is unreachable so callers never display hardcoded default stats.
+ * Display-only model placeholders with NO hardcoded metrics.
+ * Used so both selectable engines remain visible while stats are loading or unavailable.
  */
-export async function getModels(): Promise<ModelInfo[]> {
-  const response = await fetchWithTimeout(`${BASE_URL}/api/v1/models`, {
-    method: "GET",
-  });
+export const MODEL_OPTION_PLACEHOLDERS: ModelInfo[] = [
+  {
+    id: "efficientnet",
+    display_name: "EfficientNet-B0",
+    description: "Transfer-learned CNN (default model).",
+    test_accuracy: null,
+    auc_roc: null,
+    params: "—",
+    avg_inference_ms_gpu: null,
+    available: true,
+  },
+  {
+    id: "forensicnet",
+    display_name: "ForensicNet",
+    description: "Custom tri-stream forensic CNN (Bayar noise + 2D FFT + RGB).",
+    test_accuracy: null,
+    auc_roc: null,
+    params: "—",
+    avg_inference_ms_gpu: null,
+    available: true,
+  },
+];
 
-  if (!response.ok) {
-    throw new ApiError(`Failed to load model metadata (status ${response.status}).`, response.status);
-  }
+/**
+ * Queries the list of available AI models and their performance metrics from the backend.
+ * Throws and logs the reason if the API fails so callers never display hardcoded default stats.
+ */
+export async function getModels(timeoutMs: number = 25000): Promise<ModelInfo[]> {
+  const url = `${BASE_URL}/api/v1/models`;
+  try {
+    const response = await fetchWithTimeout(url, { method: "GET" }, timeoutMs);
 
-  const data: ModelInfo[] = await response.json();
-  if (!Array.isArray(data)) {
-    throw new ApiError("Invalid model metadata response.", 502);
+    if (!response.ok) {
+      const err = new ApiError(
+        `Failed to load model metadata from ${url} (HTTP ${response.status}).`,
+        response.status
+      );
+      console.error("[api] getModels failed:", err.message);
+      throw err;
+    }
+
+    const data: unknown = await response.json();
+    if (!Array.isArray(data) || data.length === 0) {
+      const err = new ApiError(
+        `Invalid or empty model metadata response from ${url}.`,
+        502
+      );
+      console.error("[api] getModels failed:", err.message, data);
+      throw err;
+    }
+
+    return data as ModelInfo[];
+  } catch (error: unknown) {
+    if (!(error instanceof ApiError) || error.statusCode === 408) {
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      console.error(`[api] getModels failed (${url}): ${detail}`);
+    }
+    throw error;
   }
-  return data;
 }
 
 /**
